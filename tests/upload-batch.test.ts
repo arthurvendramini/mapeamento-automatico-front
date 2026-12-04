@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { uploadBatch } from '../src/upload-batch';
+import { uploadBatch } from '../src/utils/upload-batch';
 
 test('envia vários PDFs com concorrência limitada e isola falhas por arquivo', async () => {
   const files = ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map(name => new File(['%PDF-1.7'], name, { type: 'application/pdf' }));

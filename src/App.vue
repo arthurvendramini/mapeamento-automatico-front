@@ -1,62 +1,27 @@
 <script setup lang="ts">
-import {onMounted,ref} from 'vue';
-import {uploadBatch,type UploadItem} from './upload-batch';
-type Topic={id:string;title:string;full_name:string;type:string;parent_id:string|null;start_page:number;end_page:number;confidence:number;needs_review:boolean;reviewed:boolean;source:string;warnings:string[];review_status:'pending'|'correct'|'incorrect';error_category:string|null;error_note:string|null;excluded:boolean;parser_missed:boolean};
-type ReviewCategory={code:string;label:string;message:string};
-type Doc={id:string;original_name:string;page_count:number|null;processing:{id:string;status:string;topic_count:number;subtopic_count:number;error_message:string|null}|null;review:{total:number;reviewed:number}|null};
-const docs=ref<Doc[]>([]),doc=ref<Doc|null>(null),topics=ref<Topic[]>([]),page=ref(1),zoom=ref(100),filter=ref(false),message=ref('');
-const errorTopicId=ref<string|null>(null),errorDraft=ref(''),errorCategory=ref(''),reviewCategories=ref<ReviewCategory[]>([]),savingId=ref<string|null>(null);
-const showAddForm=ref(false),adding=ref(false),newTitle=ref(''),newType=ref<'topic'|'subtopic'>('topic'),newStart=ref(1),newEnd=ref(1),newParentId=ref('');
-const uploading=ref(false),uploadItems=ref<UploadItem[]>([]);
-async function api(path:string,options?:RequestInit){const r=await fetch(path,options);if(!r.ok){const body=await r.text();let reason=`HTTP ${r.status}`;try{reason=(JSON.parse(body) as {error?:{message?:string}}).error?.message??reason}catch{if(body.trim())reason=body.slice(0,200)}throw new Error(reason)}return r.status===204?null:r.json()}
-async function refresh(){try{docs.value=await api('/api/documents');if(doc.value){doc.value=docs.value.find(d=>d.id===doc.value?.id)??null;if(doc.value?.processing?.status==='completed')topics.value=await api(`/api/processings/${doc.value.processing.id}/topics`)}}catch(e){message.value=String(e)}}
-async function action(fn:()=>Promise<void>){try{message.value='';await fn()}catch(e){message.value=String(e)}}
-function upload(e:Event){
-  const input=e.target as HTMLInputElement, files=Array.from(input.files??[]);
-  input.value='';
-  if(!files.length||uploading.value)return;
-  uploadItems.value=files.map(file=>({name:file.name,status:'waiting',error:null}));
-  uploading.value=true;
-  void action(async()=>{
-    try{
-      const result=await uploadBatch(files,async file=>{
-        const form=new FormData();form.set('file',file);
-        await api('/api/documents',{method:'POST',body:form});
-      },items=>{uploadItems.value=items});
-      await refresh();
-      const sent=result.filter(item=>item.status==='sent').length;
-      message.value=`${sent} de ${files.length} PDF(s) enviados para processamento.`;
-    }finally{uploading.value=false}
-  });
-}
-function open(d:Doc){doc.value=d;page.value=1;topics.value=[];void refresh()}
-function process(d:Doc){void action(async()=>{await api(`/api/documents/${d.id}/process`,{method:'POST'});await refresh()})}
-function deletePdf(d:Doc){if(!confirm(`Excluir permanentemente "${d.original_name}"? O PDF, todos os mapeamentos e as avaliações desse documento serão removidos.`))return;void action(async()=>{await api(`/api/documents/${d.id}`,{method:'DELETE'});if(doc.value?.id===d.id)doc.value=null;await refresh();message.value='PDF excluído.'})}
-function openAdd(){newTitle.value='';newType.value='topic';newStart.value=page.value;newEnd.value=page.value;newParentId.value=[...topics.value].filter(t=>t.type==='topic'&&(!t.excluded||t.error_category!=='video_preview')&&t.start_page<=page.value).at(-1)?.id??'';showAddForm.value=true}
-function submitAdd(){if(!doc.value?.processing)return;void action(async()=>{adding.value=true;try{await api(`/api/processings/${doc.value!.processing!.id}/topics`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:newTitle.value,type:newType.value,parent_id:newType.value==='subtopic'?newParentId.value:null,start_page:newStart.value,end_page:newEnd.value})});page.value=newStart.value;showAddForm.value=false;await refresh();message.value='Conteúdo adicionado e registrado como não reconhecido pelo parser.'}finally{adding.value=false}})}
-function markCorrect(t:Topic){void action(async()=>{savingId.value=t.id;try{await api(`/api/topics/${t.id}/review`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'correct'})});errorTopicId.value=null;await refresh()}finally{savingId.value=null}})}
-function openError(t:Topic){errorTopicId.value=t.id;errorCategory.value=t.error_category??'';errorDraft.value=t.error_note??''}
-function saveError(t:Topic){const note=errorDraft.value.trim();if(!errorCategory.value){message.value='Selecione uma categoria de erro.';return}if(errorCategory.value==='other'&&!note){message.value='Descreva o erro não catalogado.';return}void action(async()=>{savingId.value=t.id;try{await api(`/api/topics/${t.id}/review`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'incorrect',category:errorCategory.value,errorNote:note})});errorTopicId.value=null;await refresh()}finally{savingId.value=null}})}
-function download(){if(!doc.value?.processing)return;void action(async()=>{const data=await api(`/api/processings/${doc.value!.processing!.id}/export`),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download='mapeamento.json';a.click();URL.revokeObjectURL(a.href)})}
-onMounted(()=>{void refresh();void api('/api/review-categories').then(value=>{reviewCategories.value=value}).catch(e=>{message.value=String(e)});setInterval(()=>{if(docs.value.some(d=>['pending','processing'].includes(d.processing?.status??'')))void refresh()},3000)});
+import {computed} from 'vue';
+import {navigate,path} from './router';
+import DocumentsPage from './pages/DocumentsPage.vue';
+import ReviewPage from './pages/ReviewPage.vue';
+import RegressionPage from './pages/RegressionPage.vue';
+import RegressionCasePage from './pages/RegressionCasePage.vue';
+
+const route=computed(()=>{
+  const review=path.value.match(/^\/documents\/([0-9a-f-]+)$/i);
+  if(review)return {page:'review',id:review[1]};
+  const regression=path.value.match(/^\/regression\/([0-9a-f-]+)$/i);
+  if(regression)return {page:'case',id:regression[1]};
+  return {page:path.value==='/regression'?'regression':'documents',id:''};
+});
 </script>
 <template>
-<main><header><div><small>MAPEAMENTO AUTOMÁTICO</small><h1>{{doc?.original_name??'Documentos'}}</h1></div><button v-if="doc" @click="doc=null">Voltar</button></header><p v-if="message" class="message">{{message}}</p>
-<template v-if="!doc"><label class="upload" :class="{disabled:uploading}">{{uploading?'Enviando PDFs…':'Enviar PDFs'}}<input hidden type="file" accept=".pdf,application/pdf" multiple :disabled="uploading" @change="upload"></label>
-<section v-if="uploadItems.length" class="upload-status" aria-live="polite"><strong>Envios</strong><ul><li v-for="(item,index) in uploadItems" :key="index"><span>{{item.name}}</span><span :class="item.status">{{item.status==='waiting'?'Aguardando':item.status==='uploading'?'Enviando':item.status==='sent'?'Enviado para processamento':'Falhou'}}</span><small v-if="item.error">{{item.error}}</small></li></ul></section><article v-for="d in docs" :key="d.id"><div><strong>{{d.original_name}}</strong><p>{{d.page_count??'—'}} páginas · {{d.processing?.status??'—'}} · {{d.processing?.topic_count??0}} tópicos</p><span v-if="d.review" class="document-review" :class="d.review.total===0?'empty':d.review.reviewed===d.review.total?'complete':'partial'">{{d.review.total===0?'Sem tópicos para revisar':d.review.reviewed===d.review.total?'✓ Revisado':`${d.review.reviewed} de ${d.review.total} tópicos revisados`}}</span><span v-else-if="d.processing?.status==='pending'||d.processing?.status==='processing'" class="document-review empty">Aguardando processamento</span><span v-else-if="d.processing?.status==='failed'" class="document-review empty">Processamento falhou</span></div><div><button @click="open(d)">Abrir</button><button @click="process(d)">Reprocessar</button><button class="danger" :disabled="d.processing?.status==='pending'||d.processing?.status==='processing'" @click="deletePdf(d)">Excluir PDF</button></div></article><p v-if="!docs.length">Nenhum PDF enviado.</p></template>
-<template v-else><p v-if="doc.processing?.status!=='completed'">{{doc.processing?.status}} {{doc.processing?.error_message}}</p><nav><button @click="refresh">Atualizar</button><button :disabled="doc.processing?.status!=='completed'" @click="openAdd">Adicionar tópico / subtópico</button><button @click="download">Exportar JSON</button><label><input v-model="filter" type="checkbox"> Só não avaliados</label></nav>
-<form v-if="showAddForm" class="add-form" @submit.prevent="submitAdd">
-  <h2>Adicionar conteúdo não reconhecido</h2>
-  <p>O item será incluído no mapeamento e registrado como falha de reconhecimento do parser.</p>
-  <div class="add-fields">
-    <label>Nome<input v-model.trim="newTitle" type="text" maxlength="500" :placeholder="newType==='subtopic'?'Somente o nome do subtópico':'Nome do tópico'" required></label>
-    <label>Tipo<select v-model="newType"><option value="topic">Tópico</option><option value="subtopic">Subtópico</option></select></label>
-    <label>Página inicial<input v-model.number="newStart" type="number" min="1" :max="doc.page_count??undefined" required @change="newEnd=Math.max(newStart,newEnd)"></label>
-    <label>Página final<input v-model.number="newEnd" type="number" :min="newStart" :max="doc.page_count??undefined" required></label>
-    <label v-if="newType==='subtopic'">Tópico pai<select v-model="newParentId" required><option value="" disabled>Selecione</option><option v-for="parent in topics.filter(t=>t.type==='topic'&&(!t.excluded||t.error_category!=='video_preview'))" :key="parent.id" :value="parent.id">{{parent.title}} (p. {{parent.start_page}})</option></select></label>
-  </div>
-  <div class="add-actions"><button type="submit" :disabled="adding||!newTitle.trim()||(newType==='subtopic'&&!newParentId)">Salvar conteúdo</button><button type="button" @click="showAddForm=false">Cancelar</button></div>
-</form>
-<div class="review"><section class="viewer"><div class="controls"><button @click="page=Math.max(1,page-1)">‹</button>Página {{page}} / {{doc.page_count??'—'}}<button @click="page=Math.min(doc!.page_count??1,page+1)">›</button><button @click="zoom=Math.max(50,zoom-25)">−</button>{{zoom}}%<button @click="zoom=Math.min(200,zoom+25)">+</button></div><iframe :key="`${page}-${zoom}`" :src="`/api/documents/${doc.id}/file#page=${page}&zoom=${zoom}`" title="PDF" /></section><section class="list"><article v-for="t in topics.filter(x=>!filter||x.review_status==='pending')" :key="t.id" :class="{excluded:t.excluded}" @click="page=t.start_page"><div class="topic-header"><strong>{{t.full_name}}</strong><span class="review-badge" :class="t.source==='manual'&&t.review_status==='incorrect'&&!t.parser_missed?'corrected':t.review_status">{{t.review_status==='correct'?'Certo':t.parser_missed?'Não reconhecido':t.source==='manual'&&t.review_status==='incorrect'?'Correção manual':t.review_status==='incorrect'?'Errado':'Não avaliado'}}</span></div><p>{{t.type}} · {{t.start_page}}–{{t.end_page}} · confiança {{Math.round(t.confidence*100)}}% · {{t.source==='manual'?'manual':'automático'}} <span v-if="t.excluded" class="excluded-label">· Excluído do mapeamento</span> <span v-if="t.parser_missed" class="missed-label">· Não reconhecido pelo parser</span></p><small v-for="w in t.warnings" :key="w">{{w}}</small><p v-if="t.error_note" class="error-note">{{t.review_status==='incorrect'?'Erro':'Erro registrado anteriormente'}}: <strong>{{reviewCategories.find(c=>c.code===t.error_category)?.label??'Outro erro'}}</strong> — {{t.error_note}}</p><div class="review-actions"><button class="correct" :class="{selected:t.review_status==='correct'}" :disabled="savingId===t.id" @click.stop="markCorrect(t)">Certo</button><button class="incorrect" :class="{selected:t.review_status==='incorrect'}" :disabled="savingId===t.id" @click.stop="openError(t)">Errado</button></div><div v-if="errorTopicId===t.id" class="error-editor" @click.stop><label :for="`category-${t.id}`">Categoria do erro</label><select :id="`category-${t.id}`" v-model="errorCategory"><option value="" disabled>Selecione</option><option v-for="category in reviewCategories" :key="category.code" :value="category.code">{{category.label}}</option></select><label :for="`error-${t.id}`">Detalhes {{errorCategory==='other'?'(obrigatórios)':'(opcionais)'}}</label><textarea :id="`error-${t.id}`" v-model="errorDraft" maxlength="5000" rows="4" :placeholder="reviewCategories.find(c=>c.code===errorCategory)?.message||'Descreva o erro não catalogado'"></textarea><div><button :disabled="savingId===t.id||!errorCategory||(errorCategory==='other'&&!errorDraft.trim())" @click="saveError(t)">Salvar erro</button><button @click="errorTopicId=null">Cancelar</button></div></div></article></section></div></template>
-</main>
+  <main>
+    <header class="app-header"><div><small>MAPEAMENTO AUTOMÁTICO</small><h1>{{route.page==='documents'?'Documentos':route.page==='review'?'Revisão do PDF':route.page==='case'?'Mapeamento ideal':'Validação'}}</h1></div>
+      <nav><a href="/" :class="{active:route.page==='documents'||route.page==='review'}" @click.prevent="navigate('/')">Documentos</a><a href="/regression" :class="{active:route.page==='regression'||route.page==='case'}" @click.prevent="navigate('/regression')">Validação</a></nav>
+    </header>
+    <DocumentsPage v-if="route.page==='documents'" />
+    <ReviewPage v-else-if="route.page==='review'" :key="route.id" :document-id="route.id" />
+    <RegressionPage v-else-if="route.page==='regression'" />
+    <RegressionCasePage v-else :key="route.id" :case-id="route.id" />
+  </main>
 </template>
