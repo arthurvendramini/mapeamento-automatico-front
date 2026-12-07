@@ -82,6 +82,7 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
     <label v-if="selecting" class="document-select"><input v-model="selectedIds" type="checkbox" :value="document.id" :disabled="deleting || ['pending', 'processing'].includes(document.processing?.status ?? '')"><span class="sr-only">Selecionar {{ document.original_name }}</span></label>
     <div class="document-details"><strong>{{ document.original_name }}</strong><p>{{ document.page_count ?? '—' }} páginas · {{ document.processing?.status ?? '—' }} · {{ document.processing?.topic_count ?? 0 }} tópicos</p>
       <span v-if="document.review" class="document-review" :class="document.review.total === 0 ? 'empty' : document.review.correct === document.review.total ? 'complete' : 'partial'">{{ document.review.total === 0 ? 'Sem tópicos para revisar' : document.review.correct === document.review.total ? '✓ Revisado e correto' : document.review.reviewed === document.review.total ? 'Revisado com erros' : `${document.review.reviewed} de ${document.review.total} tópicos revisados` }}</span>
+      <span v-if="document.length_alert_count" class="document-review length-alert-count">⚠ {{document.length_alert_count}} conteúdo(s) longos</span>
       <span v-else-if="document.processing?.status === 'pending' || document.processing?.status === 'processing'" class="document-review empty">Aguardando processamento</span>
       <span v-else-if="document.processing?.status === 'failed'" class="document-review empty">Processamento falhou</span>
     </div>
