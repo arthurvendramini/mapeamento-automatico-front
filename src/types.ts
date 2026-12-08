@@ -5,5 +5,6 @@ export type Subject = { id:string; name:string; created_at:string };
 export type Document = { id:string; subject_id:string; original_name:string; page_count:number|null; sha256:string; processing:Processing|null; review:{total:number;reviewed:number;correct:number}|null; length_alert_count:number };
 export type ReferenceTopic = { name:string; type:'topic'|'subtopic'; startPage:number; endPage:number };
 export type Difference = { kind:'missing'|'extra'|'changed'; expectedIndex?:number; actualIndex?:number; expected?:ReferenceTopic; actual?:ReferenceTopic };
-export type Comparison = { passed:boolean; expected:ReferenceTopic[]; actual:ReferenceTopic[]; differences:Difference[] };
+export type ReviewMatch = { expected:ReferenceTopic; detected:{ title:string; name:string; type:'subtopic'; startPage:number; endPage:number } };
+export type Comparison = { passed:boolean; expected:ReferenceTopic[]; actual:ReferenceTopic[]; differences:Difference[]; recognizedForReview?:ReviewMatch[] };
 export type RegressionCase = { id:string; document_id:string; document:Document; reference:ReferenceTopic[]|null; reference_revision:number; check_status:'never'|'queued'|'running'|'passed'|'failed'|'error'; checked_at:string|null; last_result:Comparison|null; last_error:string|null };
