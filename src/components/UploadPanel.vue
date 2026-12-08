@@ -2,6 +2,7 @@
 import {ref} from 'vue';
 import {api} from '../api';
 import {uploadBatch,type UploadItem} from '../utils/upload-batch';
+const props=defineProps<{subjectId:string}>();
 const emit=defineEmits<{done:[]}>();
 const uploading=ref(false),items=ref<UploadItem[]>([]),summary=ref('');
 async function upload(event:Event){
@@ -10,7 +11,7 @@ async function upload(event:Event){
   uploading.value=true;summary.value='';
   try{
     const result=await uploadBatch(files,async file=>{
-      const form=new FormData();form.set('file',file);
+      const form=new FormData();form.set('file',file);form.set('subjectId',props.subjectId);
       await api('/api/documents',{method:'POST',body:form});
     },value=>{items.value=value});
     summary.value=`${result.filter(item=>item.status==='sent').length} de ${files.length} PDF(s) enviados para processamento.`;
